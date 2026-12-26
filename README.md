@@ -1,196 +1,198 @@
-# 图片打标器（Image Tagger）
+# Image Tagger
 
-> 用**本地 LM Studio / Bionic 的视觉模型（VLM）**给图片批量打标：选择模型与文件夹，自动为每张图片生成**同名 `.txt`** 标签文件；
-> 另提供独立的 **✨ 标签优化模式**：模型先看图生成提示词，再与已有 `.txt` 对比，最后融合两者生成更完善的标签。
-> 纯本地运行、零第三方依赖、无需联网、不会自动加载模型（不额外占用显存）。
+**English** | [简体中文](README.zh-CN.md)
+
+> Batch-tag images using a **local LM Studio / Bionic vision-language model (VLM)**: pick a model and folder to automatically generate **matching `.txt`** tag files for every image.
+> Also includes a standalone **✨ Tag Optimization mode**: the model inspects the image to write a detailed prompt, compares it with the existing `.txt`, and merges both into cleaner, more accurate tags.
+> Fully local, zero third-party dependencies, no internet access required, and never auto-loads models (so it won't eat your VRAM unexpectedly).
+
+> **Note:** This project is purely vibe-coded. Contributors: **DeepSeek**, **Qwen**, and **Gemini**.
 
 ---
 
-## ✨ 功能
+## ✨ Features
 
-- **本地模型**：通过 LM Studio 的 OpenAI 兼容 API（默认 `http://127.0.0.1:1234`）使用本机已加载的视觉模型；支持 API Key（可留空）。
-- **批量打标**：选择文件夹，递归扫描子目录，自动过滤图片扩展名（jpg/jpeg/png/webp/bmp/gif，可选 tif）。
-- **同名 txt**：标签写入图片同目录同名的 `.txt`（UTF-8、无 BOM、末尾换行）；可设置「已存在则跳过 / 覆盖」。
-- **标签优化模式（独立模式）**：顶栏「基础打标 / 标签优化」一键切换，互不干扰：
-  1. **生成提示词**：VLM 看图写出详细英文提示词；
-  2. **对比已有 txt**：将提示词与已有同名 `.txt` 对比，找出应保留、新增、删除/修正的标签；
-  3. **融合生成标签**：再结合图片、提示词、已有标签与对比结果，输出更完善的标签并写回同名 `.txt`。
-  - 已有 `.txt` 会作为参考并写回；首次改写前自动备份原稿为 `图片名.txt.bak`（已有 `.bak` 时不覆盖，保留最初版本，可在界面关闭备份）。
-  - 没有已有 `.txt` 的图片默认仍然处理（跳过对比，仅按提示词生成标签）；也可勾选「仅处理已有 `.txt` 的图片」。
-  - 三步提示词均可在界面自定义并自动保存；结果详情可查看生成的提示词、对比分析、已有 txt、新增/保留/移除的标签与备份路径。
-- **提示词可调**：内置「通用标签 / 通用图文 / 动漫角色 / 摄影场景 / 自然语言描述」预设，也可完全自定义 system/user 提示词。
-- **输出格式**：纯标签、自然语言描述、标签+描述、JSON、自定义模板（`{tags}` `{caption}` `{raw}`）；可设分隔符、前后缀、标签数量上限、去重、转小写。
-- **实时进度**：SSE 推送进度条、计数、当前文件、日志、结果表（成功/失败/跳过筛选），支持停止、重试失败、页面刷新后恢复展示。
-- **安全**：只监听 `127.0.0.1`；不自动加载/卸载模型；不访问外网；测试使用自建 mock，不消耗显存。
+- **Local models**: Connects to an already-loaded vision model via LM Studio's OpenAI-compatible API (default `http://127.0.0.1:1234`), with optional API key support.
+- **Batch tagging**: Select a folder, recursively scan subdirectories, and filter image extensions (`jpg`/`jpeg`/`png`/`webp`/`bmp`/`gif`, optional `tif`).
+- **Matching `.txt` files**: Writes tags to a same-named `.txt` next to each image (UTF-8, no BOM, trailing newline), with configurable **skip / overwrite** handling for existing files.
+- **Tag Optimization mode (standalone)**: One-click toggle in the top bar between Basic Tagging (`基础打标`) and Tag Optimization (`标签优化`), kept independent from each other:
+  1. **Generate prompt**: The VLM looks at the image and writes a detailed English prompt.
+  2. **Compare with existing `.txt`**: Compares the generated prompt against the existing `.txt` to identify tags to keep, add, or remove/fix.
+  3. **Merge & generate tags**: Combines the image, generated prompt, existing tags, and comparison analysis to produce refined tags and write them back to the matching `.txt`.
+  - Existing `.txt` files are used as reference and updated in place; before the first overwrite, the original is automatically backed up to `<image>.txt.bak` (existing `.bak` files are never overwritten, preserving the very first version; can be disabled in the UI).
+  - Images without an existing `.txt` are still processed by default (skipping step 2 and generating tags from the prompt alone); you can also check **only process images with existing `.txt`**.
+  - Prompts for all three steps are customizable in the UI and auto-saved. Result details show the generated prompt, comparison analysis, original `.txt`, added/kept/removed tags, and backup path.
+- **Customizable prompts**: Built-in presets (general tags, general caption, anime character, photography scene, natural-language description), plus full custom system/user prompts.
+- **Output formats**: Tags only, natural-language caption, tags + caption, JSON, or custom template (`{tags}`, `{caption}`, `{raw}`), with separator, prefix/suffix, max tag count, deduplication, and lowercase options.
+- **Live progress**: Server-Sent Events (SSE) push the progress bar, counters, current file, logs, and results table (filterable by success / failed / skipped), supporting stop, retry failed, and state recovery after page refresh.
+- **Safety**: Listens only on `127.0.0.1`, never loads or unloads models, makes no external network requests, and tests run against a built-in mock server without using GPU memory.
 
-## 🚀 快速开始
+*(Note: the web UI itself is currently in Chinese; Chinese labels are noted in parentheses below for easy reference.)*
 
-1. 安装 **Node.js 18+**（推荐 20/24）：<https://nodejs.org/>
-2. **双击 `启动打标器.bat`**，浏览器会自动打开 `http://127.0.0.1:7862`（若端口被占用会自动 +1 顺延）。
-   - 也可以命令行：`npm start` 或 `node server.js`。
-   - 静默后台启动：双击 `start.bat`（日志写入 `server.log`）。
-   - 停止服务：双击 `停止打标器.bat`（或命令行 `node stop.js`，会先取消正在进行的任务再退出）。
-3. 在 LM Studio（本机换皮版本为 **Bionic**）中：
-   - 打开 **Developer → Local Server**，点击 **Start Server**（默认端口 1234）；
-   - 在模型列表中**先加载一个视觉模型（type = vlm）**，例如 Qwen2.5-VL / Qwen3-VL / Llava / Gemma-3 系列多模态模型；
-   - 或在 LM Studio 设置里开启 **Just-In-Time model loading**（按需加载），否则未加载模型时调用会失败。
-   - 注意：本项目**不会**替你加载模型——这是为了不占用你正在使用的显存。
-4. 回到打标器页面：填服务地址 → 点「刷新模型」→ 选择 vlm 模型 → 选择目标文件夹 →（可选）扫描图片 → 点「开始打标」。
-5. 想优化已有标签？点击顶栏 **「✨ 标签优化」** 切到优化模式，确认优化提示词与写回策略后点「开始优化」。
+## 🚀 Quick Start
 
-## 🖼️ 使用流程
+1. Install **Node.js 18+** (20/24 recommended): <https://nodejs.org/>
+2. **Double-click `启动打标器.bat`** (Start Tagger); your browser opens `http://127.0.0.1:7862` automatically (if occupied, the port increments by +1).
+   - Or via command line: `npm start` or `node server.js`.
+   - Silent background launch: double-click `start.bat` (logs go to `server.log`).
+   - Stop the server: double-click `停止打标器.bat` (Stop Tagger), or run `node stop.js` (cancels any running job before exiting).
+3. In LM Studio (or its local reskin **Bionic**):
+   - Open **Developer → Local Server** and click **Start Server** (default port `1234`).
+   - Load a **vision model (`type = vlm`)** first, such as Qwen2.5-VL / Qwen3-VL / LLaVA / Gemma-3 multimodal models.
+   - Or enable **Just-In-Time model loading** in LM Studio settings; otherwise requests fail when no model is loaded.
+   - Note: this app **never** loads models on your behalf, to avoid occupying VRAM you may be using elsewhere.
+4. Back in the web UI: enter the server URL → click **Refresh Models** (`刷新模型`) → pick a `vlm` model → select the target folder → (optional) scan images → click **Start Tagging** (`开始打标`).
+5. Want to refine existing tags? Click **✨ Tag Optimization** (`✨ 标签优化`) in the top bar, review the three-step prompts and write-back options, and click **Start Optimization** (`开始优化`).
 
-1. **连接**：默认 `http://127.0.0.1:1234`，点「刷新模型」。成功后会显示模型列表与连接延迟。
-   - 模型下拉会标记 `vlm` / `⚠ 非视觉模型`。只有视觉模型（vlm）能读图；纯文本 LLM 会在调用时报错。
-2. **目标文件夹**：点「选择文件夹」浏览（支持驱动器、桌面/文档/下载/图片快捷入口、手动输入路径）；可勾选递归子文件夹、选择扩展名、数量上限、已存在 txt 的处理方式。
-3. **提示词与输出**：选预设或自定义。danbooru 风格建议：`15-30 comma-separated lowercase English tags, underscores for multi-word tags`。
-4. **执行设置**：并发（1-4，本地模型建议 1）、失败重试、单图超时（默认 180s，首次推理可能较慢）、单图大小上限。
-5. **开始打标**：实时查看进度与结果；失败项可「重试失败」。
-6. 标签文件就写在每张图片旁边，例如 `D:\dataset\cat.png` → `D:\dataset\cat.txt`。
+## 🖼️ Workflow
 
-### ✨ 标签优化模式怎么用
+1. **Connect**: Defaults to `http://127.0.0.1:1234`. Click **Refresh Models** (`刷新模型`) to display the model list and connection latency.
+   - Models are labeled `vlm` or `⚠ 非视觉模型` (non-vision model). Only `vlm` models can read images; text-only LLMs will fail when called.
+2. **Target folder**: Click **Select Folder** (`选择文件夹`) to browse drives, Desktop/Documents/Downloads/Pictures shortcuts, or enter a path manually. Configure recursive scanning, extensions, count limit, and existing-`.txt` behavior.
+3. **Prompt & output**: Pick a preset or customize. Suggested Danbooru-style prompt: `15-30 comma-separated lowercase English tags, underscores for multi-word tags`.
+4. **Execution settings**: Concurrency (`1–4`; `1` is recommended for local models), retry count, per-image timeout (default `180s`, as the first inference can be slow), and max image size.
+5. **Start tagging**: Monitor live progress and results; use **Retry Failed** (`重试失败`) for failed items.
+6. Tag files are written right beside each image, e.g., `D:\dataset\cat.png` → `D:\dataset\cat.txt`.
 
-1. 在顶栏切到 **「✨ 标签优化」**（任务运行中不能切换模式；模式选择会记在浏览器本地）。
-2. 共用「LM Studio 连接」「目标文件夹」「执行设置」；优化模式会隐藏基础模式专属的提示词/输出卡片和「已存在跳过/覆盖」选项。
-3. 在「标签优化」卡片中按需调整三步提示词、输出分隔符/上限/去重/小写，以及：
-   - **沿用基础模式提示词**：想把基础模式里已调好的提示词用于步骤 1？点步骤 1 下方的「沿用基础模式提示词」即可一键复制（之后两种模式仍各自独立）。
-   - **仅处理已有 .txt 的图片**：勾选后，没有非空同名 `.txt` 的图片会记为「跳过」。
-   - **改写前备份原 .txt**：默认开启。覆盖前把原稿完整保存为 `图片名.txt.bak`；若 `.bak` 已存在则不覆盖它，始终保留最初原稿。
-   - **已有 txt 最大读取字符数**：默认 12000，仅限制送入模型的长度；备份仍是完整原稿。
-4. 点击 **「开始优化」**，右侧实时显示 `当前阶段：1/3 生成提示词 → 2/3 对比已有 txt → 3/3 融合生成标签`。
-5. 完成后点击结果行查看详情：最终标签、生成提示词、对比分析、已有 txt、标签变化（新增/保留/移除）与备份路径。
-6. 流程细节：
-   - 三个步骤复用同一个已加载的视觉模型；步骤 2 只发送文本，不发送图片。如果模型不支持结构化 JSON，会自动回退为纯文本解析，不影响任务完成。
-   - 若对比输出不是标准 JSON，会按原文继续传给步骤 3，并在结果里给出提示。
-   - 无已有 `.txt` 或内容为空时自动跳过步骤 2，只做「生成提示词 → 融合生成标签」；日志与详情会说明。
-   - 步骤 1 失败不会写文件；步骤 3 失败、备份失败或写文件失败时不会覆盖原 `.txt`。
-   - 每一步都可重试、可取消；连续 3 次连接/鉴权/模型加载类致命错误会中止任务。
+### ✨ Using Tag Optimization Mode
 
-> 提示：优化模式每张图通常需要 **2~3 次模型调用**（有已有 txt=3 次，无已有 txt=2 次），比基础打标慢；建议先用小文件夹试用，确认提示词和效果后再批量处理。应用不会自动加载模型，仍需在 LM Studio 中先加载 VLM。
+1. Switch to **✨ Tag Optimization** (`✨ 标签优化`) in the top bar (cannot switch while a job is running; mode selection is saved in browser local storage).
+2. Shares **LM Studio connection**, **Target folder**, and **Execution settings**. Basic-mode-only prompt/output cards and skip/overwrite options are hidden.
+3. In the **Tag Optimization** card, customize the three-step prompts, separator/max tags/dedupe/lowercase, and:
+   - **Reuse basic mode prompt** (`沿用基础模式提示词`): One-click copies your tuned basic-mode prompt into step 1 (both modes remain independent afterwards).
+   - **Only process images with existing `.txt`** (`仅处理已有 .txt 的图片`): Images without a non-empty matching `.txt` are marked skipped.
+   - **Back up original `.txt` before overwrite** (`改写前备份原 .txt`): Enabled by default. Saves the full original as `<image>.txt.bak` before overwriting; existing `.bak` files are preserved untouched.
+   - **Max characters read from existing `.txt`** (`已有 txt 最大读取字符数`): Defaults to `12000`; limits only what is sent to the model, while the backup always stores the full original.
+4. Click **Start Optimization** (`开始优化`). The right panel tracks `1/3 生成提示词 → 2/3 对比已有 txt → 3/3 融合生成标签` (generate prompt → compare existing `.txt` → merge tags).
+5. Click any result row after completion to inspect the final tags, generated prompt, comparison analysis, original `.txt`, tag diff (added / kept / removed), and backup path.
+6. Pipeline details:
+   - All three steps reuse the same loaded VLM; step 2 sends text only (no image). If the model does not support structured JSON output, it automatically falls back to plain-text parsing without failing the job.
+   - If the comparison output is not valid JSON, the raw text is forwarded to step 3 with a notice in the result details.
+   - When an image has no `.txt` or an empty `.txt`, step 2 is skipped automatically (running only generate prompt → merge tags), noted in logs and details.
+   - If step 1 fails, no file is written. If step 3, backup, or file write fails, the original `.txt` is left untouched.
+   - Every step supports retries and cancellation; 3 consecutive fatal errors (connection / auth / model-not-loaded) abort the job.
 
-### 输出示例
+> Tip: Optimization mode normally makes **2–3 model calls per image** (3 with an existing `.txt`, 2 without), so it is slower than basic tagging. Test on a small folder first before running large batches. Make sure a VLM is already loaded in LM Studio.
 
-- 纯标签：`1girl, black_hair, blue_eyes, smile, school_uniform, classroom, depth_of_field`
-- 自然语言描述：`A girl with long black hair and blue eyes smiles in a sunlit classroom, anime style.`
-- JSON：`{ "tags": ["1girl", "black_hair"], "caption": "..." }`（2 空格缩进）
-- 自定义模板：把 `{tags}` `{caption}` `{raw}` 替换为你需要的格式。
+### Output Examples
 
-## ⚙️ 配置与数据
+- Tags only: `1girl, black_hair, blue_eyes, smile, school_uniform, classroom, depth_of_field`
+- Natural-language caption: `A girl with long black hair and blue eyes smiles in a sunlit classroom, anime style.`
+- JSON: `{ "tags": ["1girl", "black_hair"], "caption": "..." }` (2-space indented)
+- Custom template: replaces `{tags}`, `{caption}`, and `{raw}` with your format.
 
-- 运行配置保存在 `data/config.json`（首次启动自动创建；界面上修改会自动保存）。
-- 主要配置项：`lmstudio.baseUrl`、`lmstudio.apiKey`、`model`、`prompt.*`、`output.*`、`optimize.*`、`run.*`、`ui.lastFolder`。
-- `optimize.*` 为标签优化模式专属：`onlyExisting`、`backupOriginal`、`maxExistingChars`、`promptGen.*`、`compare.*`、`merge.*`、`output.{separator,prefix,suffix,maxTags,dedupe,lowercase}`。基础模式的 `prompt/output/run` 结构不变。
-- 想恢复默认：删除 `data/config.json` 后重启。
-- 端口：默认 7862（`ui.port`），被占用时自动顺延；也可用环境变量 `PORT=7863` 指定。
-- 环境变量 `TAGGER_NO_OPEN=1`：启动时不自动打开浏览器。
-- 服务运行时会在 `data/server.pid` 写入进程号与地址；`node stop.js` / `停止打标器.bat` 依据它停止服务（先调用 `/api/run/cancel`，再结束进程，最后清理 pid 文件）。
+## ⚙️ Configuration & Data
 
-### 图片缩放（可选，推荐）
+- Runtime settings are stored in `data/config.json` (auto-created on first launch; changes in the UI auto-save).
+- Top-level keys: `lmstudio.baseUrl`, `lmstudio.apiKey`, `model`, `prompt.*`, `output.*`, `optimize.*`, `run.*`, `ui.lastFolder`.
+- `optimize.*` holds Tag Optimization settings: `onlyExisting`, `backupOriginal`, `maxExistingChars`, `promptGen.*`, `compare.*`, `merge.*`, `output.{separator,prefix,suffix,maxTags,dedupe,lowercase}`. Basic-mode `prompt`/`output`/`run` keys remain unchanged.
+- Reset to defaults: delete `data/config.json` and restart.
+- Port: defaults to `7862` (`ui.port`) and auto-increments if occupied; override with `PORT=7863`.
+- Set `TAGGER_NO_OPEN=1` to skip auto-opening the browser on startup.
+- While running, `data/server.pid` records the PID and URL. `node stop.js` / `停止打标器.bat` uses it to stop cleanly (calls `/api/run/cancel`, terminates the process, then removes the PID file).
 
-- 大图（手机原图 4000px+）直接发给模型会拖慢推理且可能超出显存/上下文。勾选「发送前缩放图片」后，程序会调用**系统 Python + Pillow** 先把最长边缩到 1280px 再发送。
-- 检测到 Python+Pillow 时自动启用并显示版本；**未安装则自动降级发送原图**（功能不受影响，只是更慢）。
-- 如需指定 Python：设置环境变量 `TAGGER_PYTHON=C:\path\to\python.exe`。安装 Pillow：`pip install pillow`。
-- 显存/速度提示：缩放后 token 更少，推理更快、更省显存。
+### Image Resizing (Optional, Recommended)
 
-## ❓ 常见问题（FAQ）
+- Large images (e.g., 4000px+ phone photos) slow down inference and may exceed VRAM/context limits. Enabling **Resize before sending** (`发送前缩放图片`) uses **system Python + Pillow** to downscale the longest edge to `1280px` before sending.
+- Automatically enabled with version info when Python + Pillow is detected; **falls back gracefully to sending the original image** if unavailable.
+- Specify a custom Python binary with `TAGGER_PYTHON=C:\path\to\python.exe`. Install Pillow with `pip install pillow`.
+- Fewer image tokens mean faster inference and lower VRAM usage.
 
-**1. 点「刷新模型」提示无法连接 / ECONNREFUSED**
-- LM Studio / Bionic 没开 Local Server：Developer → Local Server → Start Server；
-- 端口不是 1234：把地址改成实际端口（如 `http://127.0.0.1:1235`）；
-- 被安全软件拦截：见第 3 条。
+## ❓ FAQ
 
-**2. 报错「模型未加载 / Model is not loaded」**
-- 在 LM Studio 中先加载所选视觉模型，或在设置里开启 Just-In-Time model loading；
-- 本项目为保护你的显存**不会主动加载模型**。
+**1. "Refresh Models" fails with cannot connect / `ECONNREFUSED`**
+- Start LM Studio / Bionic Local Server: **Developer → Local Server → Start Server**.
+- If not running on port `1234`, update the URL (e.g., `http://127.0.0.1:1235`).
+- Check if security software is blocking it (see #3).
 
-**3. 卡巴斯基 / 杀毒软件拦截（Node、Python 子进程）**
-- 现象：双击 bat 无反应、日志出现 `spawn EPERM`、图片缩放失败等。
-- 处理：在安全软件中把 `node.exe`、项目文件夹、以及（如使用缩放）`python.exe` 加入**受信任程序 / 排除项**；或临时暂停保护后再启动。
-- 本项目只在本机读写你选择的文件夹和配置文件，不联网、不驻留后台。
+**2. Error: "Model is not loaded"**
+- Load the selected vision model in LM Studio, or enable **Just-In-Time model loading**.
+- To protect your VRAM, this app **never loads models automatically**.
 
-**4. 报错「该模型不是视觉模型」/ 400 错误**
-- 选择 `type: vlm` 的模型。纯文本模型（llm）无法读图。
-- 若模型不支持结构化输出，程序会自动回退纯文本解析（不影响结果）。
+**3. Antivirus / Kaspersky blocking Node or Python subprocesses**
+- Symptoms: double-clicking `.bat` does nothing, `spawn EPERM` in logs, or image resizing fails.
+- Fix: add `node.exe`, the project folder, and (if resizing) `python.exe` to your antivirus trusted apps / exclusions, or temporarily pause protection.
+- This app only reads/writes your chosen folder and local config; it does not access the internet or install background services.
 
-**5. 打标很慢 / 超时**
-- 本地大模型首次推理需要加载权重到显存，较慢属正常；可调大「单图超时」；
-- 降低「batch / 并发」到 1；开启图片缩放；使用更小参数量的视觉模型；
-- 若你正在用同一张显卡跑别的任务（显存占用高），推理会明显变慢甚至失败——建议打标时暂停其它 GPU 任务。
+**4. Error: "Not a vision model" / HTTP 400**
+- Pick a model with `type: vlm`; text-only LLMs cannot process images.
+- If a model lacks structured JSON output support, plain-text fallback runs automatically.
 
-**6. 中文文件名 / 路径带空格**
-- 已支持；标签写在同目录同名 txt，文件名保持不变。
+**5. Tagging is slow / timing out**
+- First inference loads weights into VRAM and is naturally slower; try increasing the per-image timeout.
+- Lower concurrency to `1`, enable image resizing, or pick a smaller VLM.
+- If another GPU workload is running concurrently, inference slows significantly or may fail—pause other GPU jobs while tagging.
 
-**7. 如何只重跑失败项？**
-- 结果面板点「失败」筛选 → 「重试失败」；只处理这些文件（默认「已存在跳过」，若之前失败没生成 txt 则正常处理）。
+**6. Non-ASCII filenames / spaces in paths**
+- Fully supported; `.txt` files keep the exact image basename in the same folder.
 
-**8. 会不会覆盖我已有的 txt？**
-- 默认「跳过已存在」，不会覆盖。需要重打时把「已存在 txt」设为「覆盖」。
-- 标签优化模式始终需要读取已有 `.txt` 并写回同名 `.txt`；默认会先把原稿备份为 `.txt.bak`（`.bak` 已存在时保留最早版本）。不想保留备份可在优化设置里取消勾选。
+**7. How do I rerun only failed items?**
+- Filter the results panel to **Failed** (`失败`) → click **Retry Failed** (`重试失败`).
 
-**8.1 标签优化模式为什么没有「跳过已存在」选项？**
-- 因为已有 `.txt` 正是优化模式的输入：会先读取并参与对比，再把优化结果写回。无已有 `.txt` 的图片默认跳过对比、直接按提示词生成；只想处理已有标签时请勾选「仅处理已有 `.txt` 的图片」。
+**8. Will it overwrite existing `.txt` files?**
+- Basic mode defaults to **skip existing**. Switch to **overwrite** to re-tag.
+- Tag Optimization mode always reads existing `.txt` files and writes optimized tags back; by default it backs up the original to `.txt.bak` first (preserving the earliest `.bak`). Uncheck backup in optimization settings to disable it.
 
-**8.2 优化后标签变少 / 删除了原有标签？**
-- 步骤 2/3 会删除与图片或提示词矛盾、重复或空泛的标签，这是优化的一部分。结果详情里的「移除」列表会列出被删除的标签，原稿也保留在 `.txt.bak` 中；可调整步骤 3 提示词后重试。
+**8.1 Why is there no "skip existing" option in Tag Optimization mode?**
+- Because existing `.txt` files are the input to optimization: they are read, compared, and rewritten. Images without `.txt` skip comparison and generate from the prompt by default; check **only process images with existing `.txt`** to skip them instead.
 
-**9. 端口 7862 被占用**
-- 自动顺延到下一个可用端口（最多 +20）；控制台会打印实际地址。
+**8.2 Why did optimization produce fewer tags / remove some existing tags?**
+- Steps 2 and 3 prune contradictory, duplicate, or vague tags as part of optimization. Check the **Removed** (`移除`) list in result details and your `.txt.bak` backup; adjust step 3's prompt and retry if desired.
 
-**10. 数据隐私**
-- 所有请求只发往本机 LM Studio 服务；图片路径与标签仅在本机读写；不访问任何外网。
+**9. Port `7862` is already in use**
+- Automatically advances to the next available port (up to +20) and prints the actual URL in the console.
 
-## 🧪 测试（不占用显存、不连接真实模型）
+**10. Data privacy**
+- All requests stay on your local LM Studio server. Image paths and tags are only read/written locally; nothing is sent to external servers.
+
+## 🧪 Tests (No VRAM, No Real Model Needed)
 
 ```bash
-npm test                # 单元测试 + 端到端测试
-node test/unit.js       # 仅单元测试（纯函数/临时目录，无网络）
-node test/e2e.js        # 端到端测试（启动真实 HTTP 服务 + 内置 mock LM Studio）
+npm test                # Unit tests + end-to-end tests
+node test/unit.js       # Unit tests only (pure functions / temp dirs, no network)
+node test/e2e.js        # End-to-end tests (real HTTP server + built-in mock LM Studio)
 ```
 
-- 测试使用 `test/mock-lmstudio.js` 在随机端口模拟 LM Studio 的 `/api/v0/models`、`/v1/models`、`/v1/chat/completions`，
-  **绝不会连接 127.0.0.1:1234 的真实服务**，也不会加载任何模型、不占用显存。
-- 测试覆盖：配置规范化、标签解析、五种输出格式、扫描与排序、目录浏览、LM 错误分类、
-  模型列表、连接失败提示、完整打标（含中文文件名/空格/子目录/跳过已有）、结构化输出、覆盖模式、重试、
-  致命错误中止、取消、onlyFiles、API Key、SSE 事件、图片接口白名单；
-  以及标签优化模式：配置规范化、三步流水线、提示词占位符、已有 txt 解析/截断、备份与仅已有模式、
-  对比原文回退、结构化输出回退、重试、致命错误中止、取消、SSE 阶段事件、按模式查询历史等。
+- Tests use `test/mock-lmstudio.js` on a random port to mock `/api/v0/models`, `/v1/models`, and `/v1/chat/completions`. They **never connect to `127.0.0.1:1234`**, never load a real model, and consume zero VRAM.
+- Coverage includes: config normalization, tag parsing, all 5 output formats, scanning & sorting, directory browsing, LM error classification, model listing, connection errors, full tagging (including Unicode filenames, spaces, subdirs, skip existing), structured output, overwrite, retries, fatal-error abort, cancellation, `onlyFiles`, API key, SSE events, image endpoint allowlist, plus Tag Optimization mode (config normalization, 3-step pipeline, prompt placeholders, existing `.txt` parsing/truncation, backups & only-existing mode, raw comparison fallback, structured output fallback, retries, fatal abort, cancel, SSE stage events, per-mode history).
 
-## 📁 目录结构
+## 📁 Directory Structure
 
 ```
 tagger/
-├─ server.js            # HTTP 服务 + 路由 + SSE + 静态页面（入口）
-├─ stop.js              # 停止服务（读 data/server.pid → 取消任务 → 结束进程）
+├─ server.js            # HTTP server + routes + SSE + static UI (entry point)
+├─ stop.js              # Graceful stop (reads data/server.pid → cancel job → kill process)
 ├─ lib/
-│  ├─ config.js         # 默认配置/规范化/提示词预设
-│  ├─ lmstudio.js       # LM Studio API 客户端与错误分类
-│  ├─ discover.js       # 图片扫描
-│  ├─ job.js            # 批量任务引擎（并发/重试/取消/SSE 事件）
-│  ├─ tags.js           # 模型输出解析与格式化
-│  ├─ optimize.js       # 标签优化：三步提示词构造、对比解析、标签差分、已有 txt 读取
-│  ├─ image.js          # 图片读取 + 可选 Pillow 缩放
-│  ├─ dirs.js           # 目录浏览
-│  ├─ util.js           # 通用工具（原子写入等）
-│  └─ errors.js         # 错误类型
-├─ public/              # 前端页面（index.html / style.css / app.js）
-├─ test/                # mock LM Studio + 单元/E2E 测试
-├─ data/config.json     # 运行时配置（自动生成）
-├─ data/server.pid      # 运行时进程号（自动生成，停止后删除）
-├─ 启动打标器.bat       # 双击启动（保留窗口，显示日志）
-├─ start.bat            # 静默后台启动（日志写 server.log）
-├─ 停止打标器.bat       # 双击停止服务
-└─ README.md
+│  ├─ config.js         # Default config, normalization, and prompt presets
+│  ├─ lmstudio.js       # LM Studio API client and error classification
+│  ├─ discover.js       # Image discovery / scanning
+│  ├─ job.js            # Batch job engine (concurrency / retry / cancel / SSE)
+│  ├─ tags.js           # Model output parsing and formatting
+│  ├─ optimize.js       # Tag optimization: 3-step prompts, diffing, existing .txt reader
+│  ├─ image.js          # Image loading + optional Pillow resizing
+│  ├─ dirs.js           # Directory browser backend
+│  ├─ util.js           # Utilities (atomic writes, etc.)
+│  └─ errors.js         # Error types
+├─ public/              # Frontend UI (index.html / style.css / app.js)
+├─ test/                # Mock LM Studio + unit & E2E tests
+├─ data/config.json     # Runtime config (auto-generated)
+├─ data/server.pid      # Runtime PID file (auto-generated, deleted on stop)
+├─ 启动打标器.bat       # Double-click launcher (keeps console window with logs)
+├─ start.bat            # Silent background launcher (logs to server.log)
+├─ 停止打标器.bat       # Double-click stop script
+├─ README.md            # English README (default)
+└─ README.zh-CN.md      # Simplified Chinese README
 ```
 
-## 🔒 安全与边界
+## 🔒 Security & Boundaries
 
-- 服务仅绑定 `127.0.0.1`，不监听局域网。
-- `/api/image` 仅允许访问**你浏览过或扫描过的文件夹**内的文件。
-- 不实现模型加载/卸载；不调用 `lms` CLI；不访问外网；不收集任何数据。
-- 只新增/覆盖与图片同名的 `.txt`（原子写入，避免半截文件）。
-- 标签优化模式可选在覆盖前把原 `.txt` 备份为同名 `.txt.bak`；不会改写图片或其它文件。
-- 若你修改提示词导致模型输出为空，会记录失败而不会写入空文件。
+- Server binds only to `127.0.0.1` (not exposed to LAN).
+- `/api/image` only serves files inside **folders you have browsed or scanned**.
+- Does not load/unload models, does not call the `lms` CLI, does not access the internet, and collects no telemetry.
+- Only creates/overwrites matching `.txt` files next to images (using atomic writes to prevent partial files).
+- Tag Optimization mode optionally backs up original `.txt` files to `<image>.txt.bak` before overwriting; images and other files are never modified.
+- If a custom prompt yields empty output, the item is recorded as failed instead of writing an empty file.
 
 ---
 
-**许可证**：MIT。仅供本地个人使用。
+**License:** MIT. For local personal use.

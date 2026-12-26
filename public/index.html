@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>图片打标器 · 本地 LM Studio 视觉模型批量打标 / 标签优化</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <noscript>
+    <div class="noscript">图片打标器需要启用 JavaScript 才能使用，请在浏览器设置中允许运行脚本。</div>
+  </noscript>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-title">🖼️ 图片打标器</div>
+      <div class="brand-sub">本地 LM Studio 视觉模型 · 批量打标 / 标签优化</div>
+    </div>
+    <div id="modeSwitch" class="mode-switch" role="tablist" aria-label="工作模式">
+      <button id="modeTabBasic" class="mode-tab active" type="button" role="tab" aria-selected="true" aria-controls="basicPromptCard" data-mode="basic" tabindex="0" title="切换到「基础打标」模式">基础打标</button>
+      <button id="modeTabOptimize" class="mode-tab" type="button" role="tab" aria-selected="false" aria-controls="optimizeCard" data-mode="optimize" tabindex="-1" title="切换到「标签优化」模式">✨ 标签优化</button>
+    </div>
+    <div class="topbar-right">
+      <span id="connPill" class="pill pill-idle" title="LM Studio 连接状态">
+        <span id="connDot" class="dot"></span>
+        <span id="connText">未连接</span>
+      </span>
+      <button id="btnHelp" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="helpPanel">使用说明 ▾</button>
+    </div>
+  </header>
+
+  <section id="helpPanel" class="help-panel" hidden>
+    <div class="help-inner">
+      <h3>使用说明</h3>
+      <ol>
+        <li>在 LM Studio（或 Bionic）中<b>先加载一个视觉模型（vlm）</b>，并在「Developer → Local Server」开启本地服务（默认地址 <code>http://127.0.0.1:1234</code>）。</li>
+        <li>在上方「LM Studio 连接」卡片中点击<b>「测试连接」</b>或<b>「刷新模型」</b>，然后从下拉框选择标有 <code>vlm</code> 的模型。</li>
+        <li>选择<b>目标文件夹</b>，按需调整提示词、输出格式与执行设置。</li>
+        <li id="helpStep4Basic">点击<b>「开始打标」</b>，右侧任务面板会实时显示进度、日志与结果；每张图片的标签会写入与图片<b>同名的 .txt</b> 文件。</li>
+        <li id="helpStep4Optimize" hidden>切换到<b>「✨ 标签优化」</b>后：点击<b>「开始优化」</b>，右侧任务面板会实时显示当前阶段（生成提示词 → 对比已有 txt → 融合生成标签）、进度与结果；最终标签会写回同名 .txt，已有 .txt 会作为参考，改写前默认备份为 .txt.bak。</li>
+      </ol>
+      <p id="helpModeNote" class="hint"></p>
+      <p class="hint">提示：本工具<b>不会</b>自动加载模型、不调用 lms 命令、也不额外占用显存；非视觉模型无法读取图片；「停止」只会中止尚未处理的图片，已生成的 txt 不会回滚。若模型列表为空，请确认 LM Studio 本地服务已启动、端口无误，或开启 JIT 自动加载。</p>
+    </div>
+  </section>
+
+  <main class="layout">
+    <!-- ================= 左栏：设置 ================= -->
+    <div class="col col-settings" id="settings">
+
+      <!-- 1. LM Studio 连接 -->
+      <section class="card" data-collapsible>
+        <div class="card-head">
+          <h2 class="card-title">🔌 LM Studio 连接</h2>
+          <button class="card-toggle" type="button" aria-expanded="true" title="折叠 / 展开">−</button>
+        </div>
+        <div class="card-body">
+          <div class="field-row two">
+            <div class="field">
+              <label for="baseUrl">LM Studio 服务地址</label>
+              <input id="baseUrl" class="mono" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:1234">
+            </div>
+            <div class="field">
+              <label for="apiKey">API Key（可选）</label>
+              <div class="input-with-btn">
+                <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="留空表示无需鉴权">
+                <button id="btnToggleKey" class="btn btn-ghost btn-sm" type="button" aria-label="显示或隐藏 API Key">显示</button>
+              </div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btnTestConn" class="btn btn-primary" type="button">测试连接</button>
+            <button id="btnRefreshModels" class="btn" type="button">刷新模型</button>
+          </div>
+          <div id="connStatus" class="status-line muted">尚未检测连接</div>
+          <div class="field">
+            <label for="modelSelect">视觉模型</label>
+            <select id="modelSelect">
+              <option value="">（点击「刷新模型」加载模型列表）</option>
+            </select>
+          </div>
+          <div id="modelWarn" class="warn-box" hidden></div>
+          <p class="hint">模型需先在 LM Studio 中加载（或在 Developer → Settings 中开启「Just-In-Time 模型加载」）。本工具不会自动加载模型，也不会额外占用显存。</p>
+        </div>
+      </section>
+
+      <!-- 2. 目标文件夹 -->
+      <section class="card" data-collapsible>
+        <div class="card-head">
+          <h2 class="card-title">📁 目标文件夹</h2>
+          <button class="card-toggle" type="button" aria-expanded="true" title="折叠 / 展开">−</button>
+        </div>
+        <div class="card-body">
+          <div class="field">
+            <label for="folderInput">文件夹路径</label>
+            <div class="input-with-btn">
+              <input id="folderInput" class="mono" type="text" spellcheck="false" autocomplete="off" placeholder="请选择文件夹，或粘贴路径后按回车校验" title="可直接粘贴完整路径后按回车校验">
+              <button id="btnBrowseFolder" class="btn btn-primary" type="button">选择文件夹</button>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btnScan" class="btn" type="button">扫描图片</button>
+            <span id="scanSummary" class="muted"></span>
+          </div>
+          <div id="scanResult" class="scan-result" hidden></div>
+          <div class="field-row two">
+            <label class="check" for="recursive"><input id="recursive" type="checkbox" checked> 递归子文件夹</label>
+            <div class="field inline-field">
+              <label for="limit">数量上限</label>
+              <input id="limit" type="number" min="0" step="1" value="0">
+              <span class="muted">0 = 全部</span>
+            </div>
+          </div>
+          <div class="field">
+            <label>图片扩展名</label>
+            <div class="chips" id="extChips">
+              <label class="chip"><input type="checkbox" data-ext="jpg" checked><span>jpg</span></label>
+              <label class="chip"><input type="checkbox" data-ext="jpeg" checked><span>jpeg</span></label>
+              <label class="chip"><input type="checkbox" data-ext="png" checked><span>png</span></label>
+              <label class="chip"><input type="checkbox" data-ext="webp" checked><span>webp</span></label>
+              <label class="chip"><input type="checkbox" data-ext="bmp" checked><span>bmp</span></label>
+              <label class="chip"><input type="checkbox" data-ext="gif" checked><span>gif</span></label>
+              <label class="chip"><input type="checkbox" data-ext="tif"><span>tif</span></label>
+              <label class="chip"><input type="checkbox" data-ext="tiff"><span>tiff</span></label>
+            </div>
+          </div>
+          <div class="field" id="ifExistsRow">
+            <label>已存在同名 .txt 时</label>
+            <div class="radios">
+              <label class="radio"><input type="radio" name="ifExists" value="skip" checked> 跳过（保留原文件）</label>
+              <label class="radio"><input type="radio" name="ifExists" value="overwrite"> 覆盖（重写标签）</label>
+            </div>
+            <div id="lockTagsRow" class="lock-tags-box" hidden>
+              <label class="check"><input id="lockTags" type="checkbox"> 🔒 锁定原角色名和人数 tag</label>
+              <label class="check"><input id="lockTagsBackup" type="checkbox" checked> 改写前备份原 .txt 为 .txt.bak</label>
+              <p class="hint">覆盖前先让模型从原 .txt 中逐字识别人数、角色名（含形态与位置短语）并锁定在开头，不会被覆盖或转为小写。每张已有 .txt 的图片会额外发 1 次纯文本识别请求；识别失败或漏检时保留原文件不覆盖。</p>
+            </div>
+          </div>
+          <div id="optimizeTxtNote" class="mode-note" hidden></div>
+        </div>
+      </section>
+
+      <!-- 3. 提示词与输出 -->
+      <section class="card" id="basicPromptCard" data-mode-panel="basic" data-collapsible role="tabpanel" aria-labelledby="modeTabBasic">
+        <div class="card-head">
+          <h2 class="card-title">📝 提示词与输出</h2>
+          <button class="card-toggle" type="button" aria-expanded="true" title="折叠 / 展开">−</button>
+        </div>
+        <div class="card-body">
+          <div class="field-row two">
+            <div class="field">
+              <label for="presetSelect">提示词预设</label>
+              <select id="presetSelect">
+                <option value="">（加载中…）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="outputMode">输出格式</label>
+              <select id="outputMode">
+                <option value="tags">纯标签</option>
+                <option value="caption">自然语言描述</option>
+                <option value="tags_caption">标签 + 描述</option>
+                <option value="json">JSON</option>
+                <option value="custom">自定义模板</option>
+              </select>
+            </div>
+          </div>
+          <div class="field" id="customTemplateRow" hidden>
+            <label for="customTemplate">自定义模板</label>
+            <input id="customTemplate" class="mono" type="text" spellcheck="false" placeholder="{tags}">
+            <p class="hint">可用占位符：<code>{tags}</code> 标签、<code>{caption}</code> 描述、<code>{raw}</code> 模型原文。</p>
+          </div>
+          <div class="field">
+            <label for="systemPrompt">系统提示词（system prompt）</label>
+            <textarea id="systemPrompt" rows="3" spellcheck="false" placeholder="You are a precise image tagger ..."></textarea>
+          </div>
+          <div class="field">
+            <label for="userPrompt">用户提示词（user prompt）</label>
+            <textarea id="userPrompt" rows="5" spellcheck="false" placeholder="Analyze this image. Output comma-separated tags ..."></textarea>
+          </div>
+          <div class="field-row three">
+            <div class="field">
+              <label for="separator">分隔符</label>
+              <input id="separator" class="mono" type="text" spellcheck="false" placeholder=", ">
+            </div>
+            <div class="field">
+              <label for="prefix">前缀</label>
+              <input id="prefix" class="mono" type="text" spellcheck="false" placeholder="（可留空）">
+            </div>
+            <div class="field">
+              <label for="suffix">后缀</label>
+              <input id="suffix" class="mono" type="text" spellcheck="false" placeholder="（可留空）">
+            </div>
+          </div>
+          <div class="field-row three">
+            <div class="field">
+              <label for="maxTags">标签数量上限</label>
+              <input id="maxTags" type="number" min="0" step="1" value="0">
+              <p class="hint">0 = 不限制</p>
+            </div>
+            <div class="field field-checks">
+              <span class="label">标签处理</span>
+              <div class="checks-row">
+                <label class="check"><input id="dedupe" type="checkbox" checked> 标签去重</label>
+                <label class="check"><input id="lowercase" type="checkbox"> 标签转小写</label>
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <label class="check"><input id="structured" type="checkbox"> 结构化 JSON 输出（推荐）</label>
+            <p class="hint">请求模型按 JSON Schema 返回 tags/caption，解析更稳定；部分模型不支持时会自动回退为纯文本解析。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3b. 标签优化（仅优化模式显示） -->
+      <section class="card" id="optimizeCard" data-mode-panel="optimize" data-collapsible hidden role="tabpanel" aria-labelledby="modeTabOptimize">
+        <div class="card-head">
+          <h2 class="card-title">✨ 标签优化</h2>
+          <div class="card-head-actions">
+            <button id="btnOptResetPrompts" class="btn btn-ghost btn-sm" type="button" title="把步骤 1 / 2 / 3 的提示词恢复为默认值">恢复默认提示词</button>
+            <button class="card-toggle" type="button" aria-expanded="true" title="折叠 / 展开">−</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="opt-flow" role="list" aria-label="标签优化三步流程">
+            <div class="opt-flow-step" role="listitem">
+              <span class="opt-flow-num">1</span>
+              <div class="opt-flow-main">
+                <div class="opt-flow-title">生成提示词</div>
+                <div class="opt-flow-desc">VLM 看图，生成英文自然语言提示词</div>
+              </div>
+            </div>
+            <div class="opt-flow-step" role="listitem">
+              <span class="opt-flow-num">2</span>
+              <div class="opt-flow-main">
+                <div class="opt-flow-title">对比已有 .txt</div>
+                <div class="opt-flow-desc">对比提示词与已有标签；无已有 .txt 则跳过</div>
+              </div>
+            </div>
+            <div class="opt-flow-step" role="listitem">
+              <span class="opt-flow-num">3</span>
+              <div class="opt-flow-main">
+                <div class="opt-flow-title">融合生成标签并写回</div>
+                <div class="opt-flow-desc">综合图片与对比结果，写回同名 .txt</div>
+              </div>
+            </div>
+          </div>
+          <p class="hint">写回前会把原始 .txt 备份为 <code>.txt.bak</code>（可在下方关闭）；若 <code>.bak</code> 已存在则保留最初备份，不重复覆盖。优化提示词与基础模式提示词相互独立。</p>
+
+          <fieldset class="opt-stage">
+            <legend class="opt-stage-legend"><span class="opt-stage-badge">步骤 1</span> 生成提示词 <span class="opt-stage-sub">看图输出英文自然语言提示词</span></legend>
+            <div class="opt-stage-body">
+              <div class="field">
+                <label for="optGenSystem">系统提示词（system prompt）</label>
+                <textarea id="optGenSystem" rows="2" spellcheck="false" placeholder="You are an expert AI image prompt writer ..."></textarea>
+              </div>
+              <div class="field">
+                <label for="optGenUser">用户提示词（user prompt）</label>
+                <textarea id="optGenUser" rows="5" spellcheck="false" placeholder="请仔细观察这张图片，并用英文写一段 ..."></textarea>
+              </div>
+              <div class="btn-row opt-stage-actions">
+                <button id="btnOptCopyBasicPrompt" class="btn btn-sm" type="button" title="把基础模式当前的 system / user 提示词复制到步骤 1">沿用基础模式提示词</button>
+                <span class="hint">基础模式与优化模式的提示词互相独立；此处只复制一次，之后可分别修改。</span>
+              </div>
+              <p class="hint">步骤 1 不使用占位符：模型直接看图生成提示词。</p>
+            </div>
+          </fieldset>
+
+          <fieldset class="opt-stage">
+            <legend class="opt-stage-legend"><span class="opt-stage-badge">步骤 2</span> 对比已有 .txt <span class="opt-stage-sub">仅在存在非空同名 .txt 时执行</span></legend>
+            <div class="opt-stage-body">
+              <div class="field">
+                <label for="optCompareSystem">系统提示词（system prompt）</label>
+                <textarea id="optCompareSystem" rows="2" spellcheck="false" placeholder="You are a meticulous dataset tag reviewer ..."></textarea>
+              </div>
+              <div class="field">
+                <label for="optCompareUser">用户提示词（user prompt）</label>
+                <textarea id="optCompareUser" rows="7" spellcheck="false" placeholder="对比提示词与已有标签 ..."></textarea>
+              </div>
+              <p class="hint">可用占位符：<code>{generated_prompt}</code> 生成提示词、<code>{existing_text}</code> 已有 txt 原文、<code>{existing_tags}</code> 已有标签。若用户提示词中一个占位符都没有，服务端会自动把全部上下文附在末尾。</p>
+              <p class="hint">步骤 2 不发送图片，只做文本对比；模型需返回 JSON 对比结果（部分模型不支持结构化输出时会自动回退为纯文本）。</p>
+            </div>
+          </fieldset>
+
+          <fieldset class="opt-stage">
+            <legend class="opt-stage-legend"><span class="opt-stage-badge">步骤 3</span> 融合生成标签并写回 <span class="opt-stage-sub">再次看图，结合全部上下文生成最终标签</span></legend>
+            <div class="opt-stage-body">
+              <div class="field">
+                <label for="optMergeSystem">系统提示词（system prompt）</label>
+                <textarea id="optMergeSystem" rows="2" spellcheck="false" placeholder="You are a meticulous image tagger ..."></textarea>
+              </div>
+              <div class="field">
+                <label for="optMergeUser">用户提示词（user prompt）</label>
+                <textarea id="optMergeUser" rows="7" spellcheck="false" placeholder="综合提示词、已有 txt 与对比分析生成最终标签 ..."></textarea>
+              </div>
+              <p class="hint">可用占位符：<code>{generated_prompt}</code>、<code>{existing_text}</code>、<code>{existing_tags}</code>、<code>{comparison}</code> 对比分析。若用户提示词中一个占位符都没有，服务端会自动把全部上下文附在末尾。</p>
+            </div>
+          </fieldset>
+
+          <fieldset class="opt-stage">
+            <legend class="opt-stage-legend">输出设置 <span class="opt-stage-sub">仅作用于优化后写回的最终标签</span></legend>
+            <div class="opt-stage-body">
+              <div class="field-row three">
+                <div class="field">
+                  <label for="optSeparator">分隔符</label>
+                  <input id="optSeparator" class="mono" type="text" spellcheck="false" placeholder=", ">
+                </div>
+                <div class="field">
+                  <label for="optPrefix">前缀</label>
+                  <input id="optPrefix" class="mono" type="text" spellcheck="false" placeholder="（可留空）">
+                </div>
+                <div class="field">
+                  <label for="optSuffix">后缀</label>
+                  <input id="optSuffix" class="mono" type="text" spellcheck="false" placeholder="（可留空）">
+                </div>
+              </div>
+              <div class="field-row three">
+                <div class="field">
+                  <label for="optMaxTags">标签数量上限</label>
+                  <input id="optMaxTags" type="number" min="0" max="1000" step="1" value="0">
+                  <p class="hint">0 = 不限制</p>
+                </div>
+                <div class="field field-checks">
+                  <span class="label">标签处理</span>
+                  <div class="checks-row">
+                    <label class="check"><input id="optDedupe" type="checkbox" checked> 标签去重</label>
+                    <label class="check"><input id="optLowercase" type="checkbox"> 标签转小写</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="opt-stage">
+            <legend class="opt-stage-legend">选项</legend>
+            <div class="opt-stage-body">
+              <div class="field">
+                <label class="check"><input id="optOnlyExisting" type="checkbox"> 仅处理已有 .txt 的图片</label>
+                <p class="hint">勾选后，没有非空同名 .txt 的图片会被跳过（记为「跳过」），不会生成新标签。</p>
+              </div>
+              <div class="field">
+                <label class="check"><input id="optLockTags" type="checkbox"> 🔒 锁定原角色名和人数 tag</label>
+                <p class="hint">启用后，会先从已有 .txt 逐字识别人数词与角色名（含形态/位置短语），融合后原样保留在输出开头且不被数量上限截断；疑似漏锁时中止单图写回以保护原稿。</p>
+              </div>
+              <div class="field">
+                <label class="check"><input id="optBackupOriginal" type="checkbox" checked> 改写前备份原 .txt 为 .txt.bak</label>
+                <p class="hint">仅当存在非空已有 .txt 且本次会写回时备份；若 <code>.bak</code> 已存在则保留最初版本，不重复覆盖。</p>
+              </div>
+              <div class="field">
+                <label for="optMaxExistingChars">已有 txt 最大读取字符数</label>
+                <input id="optMaxExistingChars" type="number" min="200" max="50000" step="100" value="12000">
+                <p class="hint">200 ~ 50000；超出部分会被截断，避免占用过多上下文。</p>
+              </div>
+            </div>
+          </fieldset>
+        </div>
+      </section>
+
+      <!-- 4. 执行设置 -->
+      <section class="card" data-collapsible>
+        <div class="card-head">
+          <h2 class="card-title">⚙️ 执行设置</h2>
+          <button class="card-toggle" type="button" aria-expanded="true" title="折叠 / 展开">−</button>
+        </div>
+        <div class="card-body">
+          <div class="field-row three">
+            <div class="field">
+              <label for="concurrency">并发数</label>
+              <input id="concurrency" type="number" min="1" max="4" step="1" value="1">
+              <p class="hint">1 ~ 4</p>
+            </div>
+            <div class="field">
+              <label for="retries">失败重试</label>
+              <input id="retries" type="number" min="0" max="5" step="1" value="2">
+              <p class="hint">0 ~ 5 次</p>
+            </div>
+            <div class="field">
+              <label for="maxFileMB">单图大小上限（MB）</label>
+              <input id="maxFileMB" type="number" min="1" max="200" step="1" value="25">
+            </div>
+          </div>
+          <div class="field-row three">
+            <div class="field">
+              <label for="timeoutSec">单图超时 / 请求超时（秒）</label>
+              <input id="timeoutSec" type="number" min="5" max="1800" step="1" value="180">
+              <p class="hint">超过该时间视为失败并进入重试</p>
+            </div>
+            <div class="field">
+              <label for="temperature">温度（temperature）</label>
+              <input id="temperature" type="number" min="0" max="2" step="0.05" value="0.2">
+              <p class="hint">0 ~ 2 · 两种模式通用</p>
+            </div>
+            <div class="field">
+              <label for="maxTokens">max_tokens</label>
+              <input id="maxTokens" type="number" min="16" max="8192" step="1" value="512">
+              <p class="hint">16 ~ 8192 · 两种模式通用</p>
+            </div>
+          </div>
+          <div class="field">
+            <label>缩放设置</label>
+            <div class="checks-row">
+              <label class="check"><input id="resizeEnabled" type="checkbox" checked> 发送前缩放图片</label>
+            </div>
+            <div class="field-row two tight">
+              <div class="field">
+                <label for="resizeMaxSide">最长边（px）</label>
+                <input id="resizeMaxSide" type="number" min="256" max="4096" step="64" value="1280">
+              </div>
+              <div class="field">
+                <label for="resizeQuality">JPEG 质量</label>
+                <input id="resizeQuality" type="number" min="30" max="100" step="1" value="85">
+              </div>
+            </div>
+            <p class="hint">Pillow 状态：<span id="pillowInfo">检测中…</span></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 常驻操作栏：滚动时固定在左栏底部，保证「开始打标」始终可见 -->
+      <div class="col-actions">
+        <div class="run-actions">
+          <button id="btnStart" class="btn btn-primary btn-start" type="button" disabled>开始打标</button>
+          <button id="btnStop" class="btn btn-danger" type="button" disabled>停止</button>
+        </div>
+        <p id="startHint" class="hint"></p>
+      </div>
+    </div>
+
+    <!-- ================= 右栏：任务面板 ================= -->
+    <div class="col col-run">
+      <section class="card run-card">
+        <div class="card-head">
+          <h2 class="card-title">📊 任务面板</h2>
+          <span id="runStatusPill" class="badge badge-idle">等待任务</span>
+        </div>
+        <div class="card-body">
+          <div id="runEmpty" class="empty-state">
+            <div id="runEmptyIcon" class="empty-icon">🖼️</div>
+            <p id="runEmptyText">还没有任务。左侧配置好文件夹与模型后，点击「开始打标」。</p>
+            <p id="runEmptyHint" class="hint">完成后会在每张图片旁生成同名 .txt 文件。</p>
+          </div>
+
+          <div id="runPanel" hidden>
+            <div class="run-meta">
+              <div class="run-meta-item">
+                <span class="k">模式</span>
+                <span id="runMode" class="badge badge-mode">基础打标</span>
+              </div>
+              <div class="run-meta-item">
+                <span class="k">文件夹</span>
+                <span id="runFolder" class="v mono" title="">—</span>
+              </div>
+              <div class="run-meta-item">
+                <span class="k">模型</span>
+                <span id="runModel" class="v mono" title="">—</span>
+              </div>
+              <div class="run-meta-item">
+                <span class="k">开始时间</span>
+                <span id="runStarted" class="v">—</span>
+              </div>
+              <div class="run-meta-item">
+                <span class="k">任务 ID</span>
+                <span id="runId" class="v mono" title="">—</span>
+              </div>
+            </div>
+
+            <div class="current-line">
+              <span>当前：</span>
+              <span id="currentFile" class="mono">—</span>
+              <span id="currentIndex" class="muted"></span>
+            </div>
+            <div id="stageLine" class="stage-line" hidden>
+              <span class="stage-k">当前阶段：</span>
+              <span id="stageText" class="stage-v">—</span>
+              <span class="spacer"></span>
+              <span id="stageDots" class="stage-dots" aria-hidden="true"></span>
+            </div>
+
+            <div id="progressWrap" class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="progressFill" class="progress-fill"></div>
+            </div>
+            <div class="progress-meta">
+              <span id="progressPct">0%</span>
+              <span id="countersText">已处理 0/0 · 成功 0 · 失败 0 · 跳过 0 · 剩余 0</span>
+              <span id="timingText">—</span>
+            </div>
+
+            <div id="runError" class="error-box" hidden></div>
+
+            <div class="log-head">
+              <span class="sub-title">日志</span>
+              <label class="check sm"><input id="logAutoScroll" type="checkbox" checked> 自动滚动</label>
+              <span class="spacer"></span>
+              <button id="btnClearLog" class="btn btn-ghost btn-sm" type="button">清空</button>
+            </div>
+            <div id="logBox" class="log-box mono" aria-live="polite"></div>
+
+            <div class="results-head">
+              <span class="sub-title">结果</span>
+              <div id="filters" class="filters" role="group" aria-label="结果筛选">
+                <button class="filter-btn active" type="button" data-filter="all">全部 <span class="cnt">0</span></button>
+                <button class="filter-btn" type="button" data-filter="ok">成功 <span class="cnt">0</span></button>
+                <button class="filter-btn" type="button" data-filter="failed">失败 <span class="cnt">0</span></button>
+                <button class="filter-btn" type="button" data-filter="skipped">跳过 <span class="cnt">0</span></button>
+              </div>
+              <span class="spacer"></span>
+              <button id="btnRetryFailed" class="btn btn-sm" type="button" disabled>重试失败</button>
+              <button id="btnRetryAll" class="btn btn-sm" type="button" disabled>重试全部</button>
+            </div>
+            <div id="tableInfo" class="table-info muted"></div>
+            <div class="table-wrap">
+              <table class="result-table">
+                <thead>
+                  <tr>
+                    <th class="c-idx">#</th>
+                    <th class="c-path">相对路径</th>
+                    <th class="c-status">状态</th>
+                    <th class="c-preview">输出预览</th>
+                    <th class="c-ms">耗时</th>
+                  </tr>
+                </thead>
+                <tbody id="resultBody"></tbody>
+              </table>
+              <div id="tableEmpty" class="table-empty muted" hidden>暂无结果</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="statusbar">
+    <span id="footerNote">标签将写入与图片同名的 .txt（UTF-8）</span>
+    <span id="footerSafety">打标只使用已加载的模型，不会自动加载模型或额外占用显存</span>
+  </footer>
+
+  <!-- ================= 目录浏览器弹窗 ================= -->
+  <div id="folderModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="folderModalTitle">
+    <div class="modal-mask" data-close="folderModal"></div>
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3 id="folderModalTitle">选择文件夹</h3>
+        <button class="modal-close" type="button" data-close="folderModal" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body fb-body">
+        <div class="fb-toolbar">
+          <button id="brUp" class="btn btn-sm" type="button" title="上级文件夹">⬆ 上级</button>
+          <div class="input-with-btn grow">
+            <input id="brPath" class="mono" type="text" spellcheck="false" placeholder="输入路径后按回车跳转，例如 D:\图片">
+            <button id="brGo" class="btn btn-sm" type="button">跳转</button>
+          </div>
+        </div>
+        <nav id="brCrumbs" class="crumbs" aria-label="路径面包屑"></nav>
+        <div class="fb-block">
+          <div class="fb-label">驱动器</div>
+          <div id="brDrives" class="fb-chips"></div>
+        </div>
+        <div class="fb-block">
+          <div class="fb-label">快捷方式</div>
+          <div id="brShortcuts" class="fb-chips"></div>
+        </div>
+        <div class="fb-block fb-block-grow">
+          <div class="fb-label">子文件夹 <span id="brDirCount" class="muted"></span></div>
+          <div id="brDirs" class="dir-list" tabindex="0"></div>
+          <div id="brStatus" class="fb-status muted">正在读取…</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <div class="fb-selected">已选择：<span id="brSelected" class="mono">（未选择，将使用当前目录）</span></div>
+        <span class="spacer"></span>
+        <button id="btnBrCancel" class="btn btn-ghost" type="button" data-close="folderModal">取消</button>
+        <button id="btnBrUse" class="btn btn-primary" type="button">使用此文件夹</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 图片详情弹窗 ================= -->
+  <div id="detailModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="modal-mask" data-close="detailModal"></div>
+    <div class="modal-card modal-xl">
+      <div class="modal-head">
+        <h3 id="detailTitle">图片详情</h3>
+        <button class="modal-close" type="button" data-close="detailModal" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body detail-body">
+        <div class="detail-left">
+          <div class="detail-img-wrap">
+            <img id="detailImg" alt="图片预览">
+            <div id="detailImgFallback" class="detail-img-fallback" hidden>图片预览不可用</div>
+          </div>
+          <div id="detailMeta" class="detail-meta"></div>
+          <div id="detailError" class="error-box" hidden></div>
+        </div>
+        <div class="detail-right">
+          <div class="detail-text-head">
+            <span id="detailTextLabel" class="sub-title">输出文本</span>
+            <span class="spacer"></span>
+            <button id="btnCopyPath" class="btn btn-sm" type="button">复制图片路径</button>
+            <button id="btnCopyText" class="btn btn-sm btn-primary" type="button">复制输出</button>
+          </div>
+          <textarea id="detailText" class="mono detail-text" readonly spellcheck="false"></textarea>
+          <div id="detailLocked" class="lock-tags-detail" hidden></div>
+          <div id="detailWarn" class="warn-box" hidden></div>
+        </div>
+        <div id="detailOptimize" class="detail-optimize" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>

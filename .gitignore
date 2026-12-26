@@ -1,0 +1,7 @@
+node_modules/
+data/config.json
+data/server.pid
+server.log
+_probe.txt
+_tmp-ui/
+*.tmp
